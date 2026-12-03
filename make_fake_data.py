@@ -23,7 +23,7 @@ comm_psp = rng.integers(0, len(PSPS), n_comm)
 comm_of = np.repeat(np.arange(n_comm), sizes)
 n_acc = len(comm_of)
 acc_id = np.array([f"FR76{rng.integers(10**10, 10**11):011d}{i:07d}" for i in range(n_acc)])
-acc_name = np.array([f"{WORDS[rng.integers(len(WORDS))]} {KINDS[rng.integers(len(KINDS))]} {i}" for i in range(n_acc)])
+acc_name = np.array([f"{WORDS[rng.integers(len(WORDS))]} {KINDS[rng.integers(len(KINDS))]} {i}" for i in range(n_acc)], dtype=object)
 party = np.array([f"PK{i:07d}" for i in range(n_acc)])
 party[1::10] = party[0::10][:len(party[1::10])]          # some parties own two accounts
 start = np.concatenate([[0], np.cumsum(sizes)])
@@ -45,6 +45,7 @@ dst[same] = (dst[same] + 1) % n_acc
 own = np.full(n_acc, -1)
 busiest = np.argsort(-weight)[:2 * len(PSPS)]
 own[busiest] = np.arange(len(busiest)) % len(PSPS)
+acc_name[busiest] = [f"{PSPS[k].upper()} {['SA', 'PAYMENTS EUROPE'][i // len(PSPS)]}" for i, k in enumerate(own[busiest])]   # named after the PSP
 src_own, dst_own = own[src], own[dst]
 tx_psp = np.where(src_own >= 0, src_own, dst_own)                  # the sender's PSP first, else the receiver's
 has_psp = tx_psp >= 0

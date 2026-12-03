@@ -55,7 +55,7 @@ SELECT psp, account, ANY_VALUE(name) AS name, ANY_VALUE(party) AS party FROM (
     SELECT psp, dst_account, dst_name, dst_party FROM 'transactions.parquet' WHERE psp IS NOT NULL AND (orig_psp OR dst_psp))
 GROUP BY 1, 2;
 
-CREATE OR REPLACE TABLE psp_accounts AS                       -- the PSP's own accounts: the sender when orig_psp = 1, the receiver when dst_psp = 1
+CREATE OR REPLACE TABLE psp_accounts AS                       -- the PSP itself (red dot): the originator when orig_psp = 1, the beneficiary when dst_psp = 1
 SELECT psp, src_account AS account FROM 'transactions.parquet' WHERE psp IS NOT NULL AND orig_psp
 UNION
 SELECT psp, dst_account FROM 'transactions.parquet' WHERE psp IS NOT NULL AND dst_psp;
