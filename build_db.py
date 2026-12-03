@@ -55,10 +55,14 @@ SELECT psp, account, ANY_VALUE(name) AS name, ANY_VALUE(party) AS party FROM (
     SELECT psp, dst_account, dst_name, dst_party FROM 'transactions.parquet' WHERE psp IS NOT NULL AND (orig_psp OR dst_psp))
 GROUP BY 1, 2;
 
-CREATE OR REPLACE TABLE psp_accounts AS                       -- the PSP itself (red dot): the originator when orig_psp = 1, the beneficiary when dst_psp = 1
-SELECT psp, src_account AS account FROM 'transactions.parquet' WHERE psp IS NOT NULL AND orig_psp
-UNION
-SELECT psp, dst_account FROM 'transactions.parquet' WHERE psp IS NOT NULL AND dst_psp;
+CREATE OR REPLACE TABLE psp_accounts AS                       -- accounts flagged as a PSP, and whether their name matches the PSP in the column
+SELECT psp, account,
+       BOOL_OR(contains(regexp_replace(lower(name), '[^a-z0-9]', '', 'g'),   -- name of the flagged side, without case, spaces, punctuation
+                        regexp_replace(lower(psp), '[^a-z0-9]', '', 'g'))) AS name_match
+FROM (SELECT psp, src_account AS account, src_name AS name FROM 'transactions.parquet' WHERE psp IS NOT NULL AND orig_psp   -- originator flagged
+      UNION ALL
+      SELECT psp, dst_account, dst_name FROM 'transactions.parquet' WHERE psp IS NOT NULL AND dst_psp)                      -- beneficiary flagged
+GROUP BY psp, account;
 
 CREATE OR REPLACE TABLE pair_accounts AS                      -- one row per (PSP, pair, account): the accounts of each id_pair, in that PSP's transactions
 SELECT psp, id_pair, src_account AS account FROM 'transactions.parquet' WHERE psp IS NOT NULL AND (orig_psp OR dst_psp) AND id_pair IS NOT NULL

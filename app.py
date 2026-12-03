@@ -10,6 +10,7 @@ from useful_functions import colors, graph_style, timeline
 
 MAX_NODES = 500     # the graph stops growing beyond this, so the browser never gets overloaded
 MAX_HOPS = 2        # routes from the pair to the PSP, when the time window is a single month
+MAX_ROWS = 500      # most accounts listed in the account table (refine the search to see others)
 EXPLORE_MAX = 20000 # safety limit on the accounts explored to find the routes
 
 st.set_page_config(page_title="Network", layout="wide", initial_sidebar_state="expanded")
@@ -67,13 +68,25 @@ psp = st.sidebar.selectbox("PSP", [r[0] for r in sql("SELECT DISTINCT psp FROM a
 # 2. account linked to this PSP (sender or receiver of one of its transactions), by account number or party key
 text = st.sidebar.text_input("Search account", placeholder="Number or party key (or part)")
 like = f"%{text}%"
-found = sql("SELECT account, party, name FROM accounts WHERE psp = ? AND (account ILIKE ? OR party ILIKE ?) ORDER BY account LIMIT 100",
-            (psp, like, like))
+found = sql("SELECT name, account, party FROM accounts WHERE psp = ? AND (account ILIKE ? OR party ILIKE ?) ORDER BY name, account LIMIT ?",
+            (psp, like, like, MAX_ROWS))
 if not found:
     st.info("No account found for this PSP.")
     st.stop()
-party_of = {a: p for a, p, _ in found}
-account = st.sidebar.selectbox("Account (number - party key)", list(party_of), format_func=lambda a: f"{a} - {party_of[a]}")
+
+# the accounts as a table (name, account number, party key): click a row to choose one
+st.markdown(f"**Accounts of {psp}** ({len(found):,}{' shown, refine the search to see others' if len(found) == MAX_ROWS else ''})"
+            " - click a row to choose the account")
+table = st.dataframe({"Name": [r[0] for r in found], "Account number": [r[1] for r in found], "Party key": [r[2] for r in found]},
+                     on_select="rerun", selection_mode="single-row", hide_index=True, height=min(35 * len(found) + 38, 250),
+                     key=f"accounts|{psp}|{text}")   # a new PSP or search starts with no row chosen
+if not table.selection.rows:
+    st.info("Choose an account by clicking a row in the table above.")
+    st.stop()
+name, account, party = found[table.selection.rows[0]]
+st.sidebar.markdown(f'<div style="color:{colors.SIDEBAR_TEXT};font-size:{colors.SIDEBAR_LABEL_SIZE};font-weight:600">Account</div>'
+                    f'<div style="color:{colors.SIDEBAR_TEXT};font-size:14px;line-height:1.5;margin-bottom:8px">{name}<br>'
+                    f'{account}<br>party key: {party}</div>', unsafe_allow_html=True)
 
 # 3. pair: only the pairs of this PSP's transactions that involve this account (shown with the two names)
 pair_rows = sql("SELECT p.id_pair, n.src_name, n.dst_name FROM (SELECT DISTINCT id_pair FROM pair_accounts WHERE psp = ? AND account = ?) p "
@@ -103,7 +116,7 @@ STEP = (last, start, end, sample_only, last)
 # 5. graph: the pair, and the shortest routes from the pair to the other accounts of the PSP
 seeds = dict(sql("SELECT p.account, ANY_VALUE(a.name) FROM pair_accounts p LEFT JOIN accounts a ON a.account = p.account AND a.psp = p.psp "
                  "WHERE p.psp = ? AND p.id_pair = ? GROUP BY 1", (psp, pair)))
-psp_accounts = {r[0] for r in sql("SELECT account FROM psp_accounts WHERE psp = ?", (psp,))}   # the PSP's own accounts
+psp_accounts = {r[0] for r in sql("SELECT account FROM psp_accounts WHERE psp = ? AND name_match", (psp,))}   # the chosen PSP (red dots)
 dist, parents, names = {a: 0 for a in seeds}, {}, dict(seeds)
 frontier, depth = set(seeds), 0
 while frontier and (max_hops is None or depth < max_hops) and len(dist) < EXPLORE_MAX:
@@ -142,19 +155,23 @@ if not edges:
     hints = ["choose \"All transactions\""] if sample_only else (["widen the time window"] if (start, end) != (all_months[0], last) else [])
     st.info(f"This pair has no transaction in: {view}." + (f" To see more, {' or '.join(hints)}." if hints else ""))
     st.stop()
+in_pair = sorted(names.get(a, a) for a in seeds if a in psp_accounts)          # the chosen PSP may itself be one side of the pair
 if not targets:
-    st.info(f"No other account of {psp} is connected to this pair ({hops_text}, {view}). Only the pair is shown.")
+    st.info(f"The pair includes {psp} itself ({', '.join(in_pair)}); no other {psp} account is connected to it ({hops_text}, {view})."
+            if in_pair else f"No {psp} account is connected to this pair ({hops_text}, {view}). Only the pair is shown.")
 if capped:
     st.warning(f"More than {MAX_NODES} accounts on the routes to {psp}: the nearest ones are shown.")
 
 # what the colour rules need to know about each account
 marks = ",".join("?" * len(nodes))
-psps = {}
-for acc, p in sql(f"SELECT account, psp FROM psp_accounts WHERE account IN ({marks})", tuple(sorted(nodes))):   # accounts that ARE a PSP
-    psps.setdefault(acc, set()).add(p)
+psps, flagged = {}, set()
+for acc, p, name_match in sql(f"SELECT account, psp, name_match FROM psp_accounts WHERE account IN ({marks})", tuple(sorted(nodes))):
+    flagged.add(acc)                                   # flagged as a PSP in at least one transaction
+    if name_match:
+        psps.setdefault(acc, set()).add(p)             # ... and its name matches the PSP in the column
 samples = {r[0] for r in sql(f"SELECT account FROM samples WHERE account IN ({marks})", tuple(sorted(nodes)))}
 parties = dict(sql(f"SELECT account, party FROM parties WHERE account IN ({marks})", tuple(sorted(nodes))))
-info = {a: {"psp": psps.get(a, set()), "sample": a in samples, "is_chosen": a in seeds} for a in nodes}
+info = {a: {"psp": psps.get(a, set()), "flagged": a in flagged, "sample": a in samples, "is_chosen": a in seeds} for a in nodes}
 ctx = {"psp": psp}
 colour = {a: colors.node_color(info[a], ctx) for a in nodes}
 
@@ -175,7 +192,7 @@ row = '<div style="margin-top:6px"><span style="display:inline-block;width:105px
 st.markdown(f"""<div style="border:1px solid {colors.LEGEND_BORDER};border-radius:10px;padding:12px 18px 14px;margin-bottom:10px">
 <div style="font-weight:700;font-size:17px;color:{colors.LEGEND_TITLE}">Colour code</div>
 {row.format("Accounts", "".join(accounts))}{row.format("Connections", "".join(links))}</div>""", unsafe_allow_html=True)
-st.caption(f"{view}, routes to {psp} {hops_text}: {len(nodes):,} accounts ({len(targets) if not capped else 'nearest'} of {psp}), "
+st.caption(f"{view}, routes to {psp} {hops_text}: {len(nodes):,} accounts ({sum(a in psp_accounts for a in nodes)} of {psp}{'' if not capped else ', nearest'}), "
            f"{len(edges):,} connections" + (f" ({n_sample:,} with sample transactions)" if n_sample else ""))
 
 degree = {}

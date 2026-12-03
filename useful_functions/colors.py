@@ -1,14 +1,17 @@
 """All colour rules of the graph. Edit the colours or the rules here; app.py only calls `node_color` and shows `LEGEND`.
 
 Rules, checked from top to bottom (the first that matches wins):
-    1. the account is the PSP chosen in the filter: psp = that PSP and its side's flag = 1 -> red
-       (e.g. Donald -> Amazon with psp = Amazon and dst_psp = 1: the Amazon account is red, Donald is not)
-    2. the account is another PSP in the same way                                         -> yellow
+    1. the account is the PSP chosen in the filter                                        -> red
+       = in at least one transaction its side is flagged (orig_psp / dst_psp = 1) AND its name matches
+         the psp column, and that psp is the one chosen (case, spaces and punctuation ignored)
+       (e.g. Donald -> AMAZON EU with psp = Amazon and dst_psp = 1: AMAZON EU is red, Donald is not)
+    2. any other account flagged as a PSP (another PSP, or a name that does not match)    -> yellow
     3. any other account, flagged as sample                                               -> dark blue
     4. any other account, not a sample                                                    -> light blue
 
 Each account is described by `n`, a dict:
-    n["psp"]        set of PSPs the account is (psp of a transaction where its side's flag = 1; empty if none)
+    n["psp"]        set of PSPs the account is: flagged side whose name matches the psp column (empty if none)
+    n["flagged"]    True if the account is flagged as a PSP in at least one transaction (name matching or not)
     n["sample"]     True if the account is in at least one sample transaction (as sender or receiver)
     n["is_chosen"]  True for the searched account
 and `ctx` = {"psp": the PSP chosen in the filter}.
@@ -42,6 +45,6 @@ LEGEND = [   # (colour, text) shown above the graph, in this order
 def node_color(n, ctx):
     if ctx["psp"] in n["psp"]:
         return RED
-    if n["psp"]:
+    if n["flagged"]:
         return YELLOW
     return DARK_BLUE if n["sample"] else LIGHT_BLUE
