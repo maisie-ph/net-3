@@ -32,6 +32,7 @@ OPTIONS = {
                     "zoomView": True, "multiselect": False},
 }
 
+HEIGHT = 520     # height of the graph in pixels (it was 780: the whole screen)
 N_LABELS = 12   # only the pair and the best connected accounts get a permanent label (the others show their name on hover)
 PAIR_FONT = {"size": 24, "color": "#000000", "strokeWidth": 4, "strokeColor": "#ffffff", "bold": {"mod": "bold"}}   # names of the pair
 PAIR_BORDER = 4   # black ring around the accounts of the pair

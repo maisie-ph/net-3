@@ -6,32 +6,50 @@ import streamlit as st
 import streamlit.components.v1 as components
 from pyvis.network import Network
 
-from useful_functions import colors, graph_style, timeline
+from useful_functions import colors, graph_style, tables, timeline
 
 MAX_NODES = 500     # the graph stops growing beyond this, so the browser never gets overloaded
 MAX_HOPS = 2        # routes from the pair to the PSP, when the time window is a single month
-MAX_ROWS = 500      # most accounts listed in the account table (refine the search to see others)
 EXPLORE_MAX = 20000 # safety limit on the accounts explored to find the routes
 
-st.set_page_config(page_title="Network", layout="wide", initial_sidebar_state="expanded")
-st.title("Network")
+APP_NAME = "Network"   # name of the website, at the top of the sidebar
+TITLE = "Network analysis for {psp}"   # title of the green box; {psp} = the PSP chosen in the sidebar
+INTRO = ("Explore the transaction network around a payment service provider (PSP). "
+         "Choose the PSP and the transactions to look at below, then an account and one of its pairs on the right: "
+         "the graph shows the pair's transactions and the shortest routes that link it to the PSP.")
 
-# sidebar look: colours come from useful_functions/colors.py (input boxes stay white with dark text)
-SB = '[data-testid="stSidebar"]'
+st.set_page_config(page_title=APP_NAME, layout="wide", initial_sidebar_state="expanded")
+
+# look of the sidebar (website name, PSP, transactions) and of the green "Filters" box (account, pair): colours come from
+# useful_functions/colors.py. Both get the same white labels and buttons on green.
+SB, FB = '[data-testid="stSidebar"]', ".st-key-filters"
+
+
+def green_panel(P, bg, text, label_size):
+    return f"""
+{P} h3, {P} label, {P} label p, {P} [data-testid="stWidgetLabel"] p, {P} [data-testid="stMarkdownContainer"] p,
+{P} [data-testid="stSliderThumbValue"], {P} [data-testid="stSliderTickBar"] div {{ color: {text}; }}
+{P} [data-testid="stWidgetLabel"] p, {P} .label p {{ font-size: {label_size}; font-weight: 600; }}
+{P} [data-testid="stCaptionContainer"], {P} [data-testid="stCaptionContainer"] p {{ color: {text}; opacity: .8; }}
+{P} [data-testid="stBaseButton-segmented_control"] {{ background: transparent; color: {text}; border-color: {text}; }}
+{P} [data-testid="stBaseButton-segmented_controlActive"] {{ background: {text}; color: {bg}; border-color: {text}; font-weight: 600; }}
+{P} [data-testid^="stBaseButton-segmented_control"] p {{ color: inherit; }}
+{P} [data-testid="stBaseButton-secondary"] p {{ color: {bg}; }}"""
+
+
 st.markdown(f"""<style>
 {SB}, {SB} [data-testid="stSidebarContent"] {{ background-color: {colors.SIDEBAR_BG}; }}
-{SB} h1, {SB} h2, {SB} h3, {SB} label, {SB} label p, {SB} [data-testid="stWidgetLabel"] p,
-{SB} [data-testid="stSliderThumbValue"], {SB} [data-testid="stSliderTickBar"] div {{ color: {colors.SIDEBAR_TEXT}; }}
+{SB} h1 {{ color: {colors.SIDEBAR_TEXT}; font-size: {colors.SIDEBAR_TITLE_SIZE}; }}
 {SB} [data-testid="stSidebarCollapseButton"] * {{ color: {colors.SIDEBAR_TEXT}; fill: {colors.SIDEBAR_TEXT}; }}
-{SB} h1 {{ font-size: {colors.SIDEBAR_TITLE_SIZE}; }}
-{SB} [data-testid="stWidgetLabel"] p {{ font-size: {colors.SIDEBAR_LABEL_SIZE}; font-weight: 600; }}
-{SB} [data-testid="stCaptionContainer"], {SB} [data-testid="stCaptionContainer"] p {{ color: {colors.SIDEBAR_TEXT}; opacity: .75; }}
-{SB} [data-testid="stBaseButton-segmented_control"] {{ background: transparent; color: {colors.SIDEBAR_TEXT}; border-color: {colors.SIDEBAR_TEXT}; }}
-{SB} [data-testid="stBaseButton-segmented_controlActive"] {{ background: {colors.SIDEBAR_TEXT}; color: {colors.SIDEBAR_BG};
-    border-color: {colors.SIDEBAR_TEXT}; font-weight: 600; }}
-{SB} [data-testid^="stBaseButton-segmented_control"] p {{ color: inherit; }}
+{green_panel(SB, colors.SIDEBAR_BG, colors.SIDEBAR_TEXT, colors.SIDEBAR_LABEL_SIZE)}
+{FB} {{ background-color: {colors.FILTERS_BG}; border-radius: 12px; }}
+{FB} h3 {{ font-size: {colors.FILTERS_TITLE_SIZE}; padding: 0; }}
+{green_panel(FB, colors.FILTERS_BG, colors.FILTERS_TEXT, colors.FILTERS_LABEL_SIZE)}
 </style>""", unsafe_allow_html=True)
-st.sidebar.title("Filters")
+st.sidebar.title(APP_NAME)   # website name, the sentence explaining the page, then the PSP and transactions filters
+st.sidebar.markdown(f'<p style="font-size:{colors.INTRO_SIZE};line-height:1.45;opacity:.9;margin-bottom:18px">{INTRO}</p>',
+                    unsafe_allow_html=True)
+
 
 
 DB = "network.duckdb"
@@ -62,50 +80,100 @@ def sql(query, params=()):
     return _sql(os.path.getmtime(DB), query, tuple(params))
 
 
-# 1. PSP
-psp = st.sidebar.selectbox("PSP", [r[0] for r in sql("SELECT DISTINCT psp FROM accounts ORDER BY 1")])
 
-# 2. account linked to this PSP (sender or receiver of one of its transactions), by account number or party key
-text = st.sidebar.text_input("Search account", placeholder="Number or party key (or part)")
-like = f"%{text}%"
-found = sql("SELECT name, account, party FROM accounts WHERE psp = ? AND (account ILIKE ? OR party ILIKE ?) ORDER BY name, account LIMIT ?",
-            (psp, like, like, MAX_ROWS))
-if not found:
-    st.info("No account found for this PSP.")
+missing = {"pair_list", "accounts", "edges", "psp_accounts", "pair_accounts"} - {r[0] for r in sql("SELECT table_name FROM information_schema.tables")}
+if missing:
+    st.error(f"The database is out of date (missing: {', '.join(sorted(missing))}). Run  python build_db.py  then reload this page.")
     st.stop()
 
-# the accounts as a table (name, account number, party key): click a row to choose one
-st.markdown(f"**Accounts of {psp}** ({len(found):,}{' shown, refine the search to see others' if len(found) == MAX_ROWS else ''})"
-            " - click a row to choose the account")
-table = st.dataframe({"Name": [r[0] for r in found], "Account number": [r[1] for r in found], "Party key": [r[2] for r in found]},
-                     on_select="rerun", selection_mode="single-row", hide_index=True, height=min(35 * len(found) + 38, 250),
-                     key=f"accounts|{psp}|{text}")   # a new PSP or search starts with no row chosen
-if not table.selection.rows:
-    st.info("Choose an account by clicking a row in the table above.")
-    st.stop()
-name, account, party = found[table.selection.rows[0]]
-st.sidebar.markdown(f'<div style="color:{colors.SIDEBAR_TEXT};font-size:{colors.SIDEBAR_LABEL_SIZE};font-weight:600">Account</div>'
-                    f'<div style="color:{colors.SIDEBAR_TEXT};font-size:14px;line-height:1.5;margin-bottom:8px">{name}<br>'
-                    f'{account}<br>party key: {party}</div>', unsafe_allow_html=True)
 
-# 3. pair: only the pairs of this PSP's transactions that involve this account (shown with the two names)
-pair_rows = sql("SELECT p.id_pair, n.src_name, n.dst_name FROM (SELECT DISTINCT id_pair FROM pair_accounts WHERE psp = ? AND account = ?) p "
-                "JOIN pairs n USING (id_pair) ORDER BY 1", (psp, account))
-if not pair_rows:
-    st.info("This account does not appear in any pair of this PSP.")
-    st.stop()
-pair_names = {p: f"{sn} → {dn}" for p, sn, dn in pair_rows}
-pair = st.sidebar.selectbox(f"Pair ({len(pair_rows):,})", list(pair_names), format_func=lambda p: f"{p} ({pair_names[p]})")
+def change_account():
+    """Unfold the account table again: forget the chosen account (and the row clicked in the table)."""
+    st.session_state.pop("chosen", None)
+    for k in [k for k in st.session_state if str(k).startswith("accounts|")]:
+        del st.session_state[k]
 
-# 4. time: Sample = last month's sample only; All transactions = a time window (two handles) over the months
-all_months = [r[0] for r in sql("SELECT DISTINCT month FROM edges ORDER BY 1")]
-last = all_months[-1]
+
+def pick_table(key_column, columns, table, where, params, key):
+    """Clickable table: the `columns` of tables.py (title -> SQL expression). Returns the key of the clicked row (or None)
+    and the number of rows."""
+    rows = sql(f"SELECT {key_column}, {', '.join(columns.values())} FROM {table} WHERE {where} ORDER BY 2, 1", params)
+    if not rows:
+        return None, 0
+    data = {title: [r[i + 1] for r in rows] for i, title in enumerate(columns)}
+    out = st.dataframe(data, on_select="rerun", selection_mode="single-row", hide_index=True, key=key,
+                       height=tables.height(len(rows)))
+    return (rows[out.selection.rows[0]][0] if out.selection.rows else None), len(rows)
+
+
 with st.sidebar:
-    sample_only = timeline.sample_buttons(last)
-    start, end = (last, last) if sample_only else timeline.window_slider(all_months)
+    # 1. PSP
+    psp = st.selectbox("PSP", [r[0] for r in sql("SELECT DISTINCT psp FROM accounts ORDER BY 1")],
+                       index=None, placeholder="Choose a PSP")   # starts empty: nothing is shown before a choice
+
+    # 2. time: Sample = last month's sample only; All transactions = a time window (two handles) over the months
+    all_months = [r[0] for r in sql("SELECT DISTINCT month FROM edges ORDER BY 1")]
+    last = all_months[-1]
+    sample_only = timeline.sample_buttons()
+    if sample_only:
+        timeline.sample_note(last)
+        start, end = last, last
+    else:
+        start, end = timeline.window_slider(all_months)
 view = f"{last:%b %Y}, sample" if sample_only else \
        (f"{start:%b} to {end:%b %Y}" if start < end else f"{end:%b %Y}") + ", all transactions"
 max_hops = MAX_HOPS if start == end else None    # one month: routes of at most MAX_HOPS; wider window: no limit
+if psp is None:
+    st.info("Choose a PSP in the sidebar to start.")
+    st.stop()
+
+box = st.container(border=True, key="filters")   # account and pair, in a green box above the graph; messages appear below it
+with box:
+    st.subheader(TITLE.format(psp=psp))
+
+# 3. account linked to this PSP (sender or receiver of one of its transactions), by account number, party key or name.
+#    The search folds into one line once an account is chosen ("Change account" unfolds it).
+chosen = st.session_state.get("chosen")
+if chosen and chosen[0] != psp:   # another PSP: choose again
+    change_account()
+    chosen = None
+if chosen:
+    _, name, account, party = chosen
+    with box:
+        c_acc, c_btn = st.columns([5, 1], vertical_alignment="center")
+        c_acc.markdown(f'<div class="label"><p style="margin:0">Account</p></div><p style="font-size:16px;margin:0">{name} &nbsp;·&nbsp; '
+                       f'{account} &nbsp;·&nbsp; party key: {party}</p>', unsafe_allow_html=True)
+        c_btn.button("Change account", on_click=change_account, width="stretch")
+else:
+    # every account of the PSP as a table; the search box narrows it down (also: the magnifier at the top right of the table)
+    with box:
+        text = st.text_input("Search account", placeholder="Account number, party key or name (or part of it), then Enter").strip()
+        search = " OR ".join(f"CAST({c} AS VARCHAR) ILIKE ?" for c in tables.ACCOUNT_SEARCH)
+        st.markdown(f"**Accounts of {psp}** - click a row to choose the account")
+        account, n = pick_table("account", tables.ACCOUNT_COLUMNS, "accounts", f"psp = ? AND ({search})",
+                                (psp, *[f"%{text}%"] * len(tables.ACCOUNT_SEARCH)), key=f"accounts|{psp}|{text}")
+    if not n:
+        st.info(f"No account of {psp} matches \"{text}\"." if text else "No account found for this PSP.")
+        st.stop()
+    if account is None:
+        st.info("Choose an account by clicking a row in the table.")
+        st.stop()
+    st.session_state["chosen"] = (psp, *sql("SELECT name, account, party FROM accounts WHERE psp = ? AND account = ?", (psp, account))[0])
+    st.rerun()   # fold the table into one line
+
+# 4. pair: the pairs of this PSP's transactions that involve this account, as a table
+with box:
+    st.markdown('<div class="label"><p style="margin:0">Pair</p></div>', unsafe_allow_html=True)
+    st.markdown("Pairs of this account with " + psp + " - click a row to draw the graph")
+    pair, n = pick_table("id_pair", tables.PAIR_COLUMNS, "pair_list",
+                         "psp = ? AND id_pair IN (SELECT id_pair FROM pair_accounts WHERE psp = ? AND account = ?)",
+                         (psp, psp, account), key=f"pairs|{psp}|{account}")   # starts with no row chosen for each account
+if not n:
+    st.info("This account does not appear in any pair of this PSP.")
+    st.stop()
+if pair is None:
+    st.info("Choose a pair by clicking a row in the table to draw the graph.")
+    st.stop()
 
 # sample only filters the last month (earlier months were not sampled); `has_sample` = the connection has sample transactions (drawn green)
 EDGE_SQL = ("SELECT src_account, ANY_VALUE(src_name), dst_account, ANY_VALUE(dst_name), SUM(n_tx), SUM(amount), "
@@ -201,7 +269,7 @@ for s_, d_ in edges:
     degree[d_] = degree.get(d_, 0) + 1
 shown = graph_style.labelled(degree, account) | set(seeds)
 
-net = Network(height="780px", width="100%", directed=True, cdn_resources="in_line", bgcolor="#ffffff")
+net = Network(height=f"{graph_style.HEIGHT}px", width="100%", directed=True, cdn_resources="in_line", bgcolor="#ffffff")
 net.set_options(graph_style.options_json())
 for acc in nodes:
     name = names.get(acc, acc)
@@ -218,4 +286,4 @@ for (s, d), (sn, dn, n, amt, has_sample) in edges.items():
                  color={"color": colors.SAMPLE_EDGE, "opacity": graph_style.EDGE_OPACITY} if has_sample else None, width=None)
 TOOLTIP_CSS = ("<style>div.vis-tooltip{white-space:pre-line;font-family:Helvetica,Arial,sans-serif;font-size:13px;line-height:1.45;"
                "background:#fff;border:1px solid #ddd;border-radius:6px;padding:8px 10px;box-shadow:0 4px 14px rgba(0,0,0,.15)}</style>")
-components.html(graph_style.add_freeze(net.generate_html().replace("</head>", TOOLTIP_CSS + "</head>", 1)), height=800)
+components.html(graph_style.add_freeze(net.generate_html().replace("</head>", TOOLTIP_CSS + "</head>", 1)), height=graph_style.HEIGHT + 20)

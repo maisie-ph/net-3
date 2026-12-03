@@ -49,10 +49,11 @@ SELECT src_account, dst_account, date_trunc('month', date)::DATE AS month, sampl
 FROM 'transactions.parquet' GROUP BY src_account, dst_account, month, sample;
 
 CREATE OR REPLACE TABLE accounts AS                           -- one row per (PSP, account): sender AND receiver of every transaction linked to the PSP
-SELECT psp, account, ANY_VALUE(name) AS name, ANY_VALUE(party) AS party FROM (
-    SELECT psp, src_account AS account, src_name AS name, src_party AS party FROM 'transactions.parquet' WHERE psp IS NOT NULL AND (orig_psp OR dst_psp)
+SELECT psp, account, ANY_VALUE(name) AS name, ANY_VALUE(party) AS party,      -- (the app shows the columns listed in useful_functions/tables.py)
+       COUNT(*) AS n_tx, SUM(amount) AS amount, MIN(date) AS first_date, MAX(date) AS last_date FROM (
+    SELECT psp, src_account AS account, src_name AS name, src_party AS party, amount, date FROM 'transactions.parquet' WHERE psp IS NOT NULL AND (orig_psp OR dst_psp)
     UNION ALL
-    SELECT psp, dst_account, dst_name, dst_party FROM 'transactions.parquet' WHERE psp IS NOT NULL AND (orig_psp OR dst_psp))
+    SELECT psp, dst_account, dst_name, dst_party, amount, date FROM 'transactions.parquet' WHERE psp IS NOT NULL AND (orig_psp OR dst_psp))
 GROUP BY 1, 2;
 
 CREATE OR REPLACE TABLE psp_accounts AS                       -- accounts flagged as a PSP, and whether their name matches the PSP in the column
@@ -71,8 +72,11 @@ SELECT psp, id_pair, dst_account FROM 'transactions.parquet' WHERE psp IS NOT NU
 CREATE INDEX idx_pair_account ON pair_accounts(psp, account);
 CREATE INDEX idx_pair ON pair_accounts(psp, id_pair);
 
-CREATE OR REPLACE TABLE pairs AS                              -- names of each pair, to show it in plain words
-SELECT id_pair, ANY_VALUE(src_name) AS src_name, ANY_VALUE(dst_name) AS dst_name FROM 'transactions.parquet' WHERE id_pair IS NOT NULL GROUP BY 1;
+CREATE OR REPLACE TABLE pair_list AS                          -- one row per (PSP, pair): the pair table of the app (columns listed in useful_functions/tables.py)
+SELECT psp, id_pair, ANY_VALUE(src_name) AS src_name, ANY_VALUE(src_account) AS src_account, ANY_VALUE(src_party) AS src_party,
+       ANY_VALUE(dst_name) AS dst_name, ANY_VALUE(dst_account) AS dst_account, ANY_VALUE(dst_party) AS dst_party,
+       COUNT(*) AS n_tx, SUM(amount) AS amount, MIN(date) AS first_date, MAX(date) AS last_date
+FROM 'transactions.parquet' WHERE psp IS NOT NULL AND (orig_psp OR dst_psp) AND id_pair IS NOT NULL GROUP BY psp, id_pair;
 
 CREATE OR REPLACE TABLE parties AS                            -- party key of every account (also accounts outside any PSP)
 SELECT account, ANY_VALUE(party) AS party FROM (

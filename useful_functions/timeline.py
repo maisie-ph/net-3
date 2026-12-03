@@ -15,14 +15,16 @@ def _keep_a_choice():
     st.session_state["_sample_prev"] = st.session_state["sample_mode"]
 
 
-def sample_buttons(last_month):
+def sample_buttons():
     """Returns True for sample transactions only."""
     st.session_state.setdefault("sample_mode", SAMPLE)   # starts on Sample
     choice = st.segmented_control("Transactions", [SAMPLE, ALL], key="sample_mode", on_change=_keep_a_choice, width="stretch")
-    sample_only = (choice or SAMPLE) == SAMPLE
-    if sample_only:
-        st.caption(f"Sample of {last_month:%b %Y} (the only sampled month). Choose \"{ALL}\" to use the time window.")
-    return sample_only
+    return (choice or SAMPLE) == SAMPLE
+
+
+def sample_note(last_month):
+    """Shown in place of the time window when "Sample" is chosen."""
+    st.caption(f"Sample of {last_month:%b %Y} (the only sampled month). Choose \"{ALL}\" to use the time window.")
 
 
 def window_slider(months):
