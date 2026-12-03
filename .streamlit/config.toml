@@ -1,0 +1,4 @@
+# Always use the light theme: the colours of the app (white graph, legend box, sidebar) are made for it,
+# whatever the light/dark setting of the computer.
+[theme]
+base = "light"
