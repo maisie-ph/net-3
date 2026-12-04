@@ -15,7 +15,7 @@ EXPLORE_MAX = 20000 # safety limit on the accounts explored to find the routes
 APP_NAME = "Network"   # name of the website, at the top of the sidebar
 TITLE = "Network analysis for {psp}"   # title of the green box; {psp} = the PSP chosen in the sidebar
 INTRO = ("Explore the transaction network around a payment service provider (PSP). "
-         "Choose the PSP and the transactions to look at below, then an account and one of its pairs on the right: "
+         "Choose the PSP and the transactions to look at below, then a pair (search it directly, or through one of its accounts): "
          "the graph shows the pair's transactions and the shortest routes that link it to the PSP.")
 
 st.set_page_config(page_title=APP_NAME, layout="wide", initial_sidebar_state="expanded")
@@ -87,13 +87,6 @@ if missing:
     st.stop()
 
 
-def change_account():
-    """Unfold the account table again: forget the chosen account (and the row clicked in the table)."""
-    st.session_state.pop("chosen", None)
-    for k in [k for k in st.session_state if str(k).startswith("accounts|")]:
-        del st.session_state[k]
-
-
 def pick_table(key_column, columns, table, where, params, key):
     """Clickable table: the `columns` of tables.py (title -> SQL expression). Returns the key of the clicked row (or None)
     and the number of rows."""
@@ -130,49 +123,46 @@ if psp is None:
 box = st.container(border=True, key="filters")   # account and pair, in a green box above the graph; messages appear below it
 with box:
     st.subheader(TITLE.format(psp=psp))
+    col_account = st.container()   # top: accounts of the PSP
+    st.markdown('<hr style="margin:6px 0 2px;border:none;border-top:1px solid rgba(255,255,255,.35)">', unsafe_allow_html=True)
+    col_pair = st.container()      # below: pairs (searched directly, or of the chosen account)
 
-# 3. account linked to this PSP (sender or receiver of one of its transactions), by account number, party key or name.
-#    The search folds into one line once an account is chosen ("Change account" unfolds it).
-chosen = st.session_state.get("chosen")
-if chosen and chosen[0] != psp:   # another PSP: choose again
-    change_account()
-    chosen = None
-if chosen:
-    _, name, account, party = chosen
-    with box:
-        c_acc, c_btn = st.columns([5, 1], vertical_alignment="center")
-        c_acc.markdown(f'<div class="label"><p style="margin:0">Account</p></div><p style="font-size:16px;margin:0">{name} &nbsp;·&nbsp; '
-                       f'{account} &nbsp;·&nbsp; party key: {party}</p>', unsafe_allow_html=True)
-        c_btn.button("Change account", on_click=change_account, width="stretch")
-else:
-    # every account of the PSP as a table; the search box narrows it down (also: the magnifier at the top right of the table)
-    with box:
-        text = st.text_input("Search account", placeholder="Account number, party key or name (or part of it), then Enter").strip()
+# 3. TOP - accounts of the PSP (sender or receiver of one of its transactions), as a table: click a row to choose one.
+#    The search box narrows it down by account number, party key or name (also: the magnifier at the top right of the table).
+with col_account:
+    text = st.text_input("Search account", placeholder="Account number, party key or name (or part of it), then Enter").strip()
+    account = None
+    if text:   # the table opens only once something is typed
         search = " OR ".join(f"CAST({c} AS VARCHAR) ILIKE ?" for c in tables.ACCOUNT_SEARCH)
-        st.markdown(f"**Accounts of {psp}** - click a row to choose the account")
-        account, n = pick_table("account", tables.ACCOUNT_COLUMNS, "accounts", f"psp = ? AND ({search})",
-                                (psp, *[f"%{text}%"] * len(tables.ACCOUNT_SEARCH)), key=f"accounts|{psp}|{text}")
-    if not n:
-        st.info(f"No account of {psp} matches \"{text}\"." if text else "No account found for this PSP.")
-        st.stop()
-    if account is None:
-        st.info("Choose an account by clicking a row in the table.")
-        st.stop()
-    st.session_state["chosen"] = (psp, *sql("SELECT name, account, party FROM accounts WHERE psp = ? AND account = ?", (psp, account))[0])
-    st.rerun()   # fold the table into one line
+        st.markdown(f"**Accounts of {psp} matching \"{text}\"** - click a row to see its pairs below")
+        account, n_accounts = pick_table("account", tables.ACCOUNT_COLUMNS, "accounts", f"psp = ? AND ({search})",
+                                         (psp, *[f"%{text}%"] * len(tables.ACCOUNT_SEARCH)), key=f"accounts|{psp}|{text}")
+        if not n_accounts:
+            st.caption(f"No account of {psp} matches \"{text}\".")
 
-# 4. pair: the pairs of this PSP's transactions that involve this account, as a table
-with box:
-    st.markdown('<div class="label"><p style="margin:0">Pair</p></div>', unsafe_allow_html=True)
-    st.markdown("Pairs of this account with " + psp + " - click a row to draw the graph")
-    pair, n = pick_table("id_pair", tables.PAIR_COLUMNS, "pair_list",
-                         "psp = ? AND id_pair IN (SELECT id_pair FROM pair_accounts WHERE psp = ? AND account = ?)",
-                         (psp, psp, account), key=f"pairs|{psp}|{account}")   # starts with no row chosen for each account
-if not n:
-    st.info("This account does not appear in any pair of this PSP.")
-    st.stop()
+# 4. BELOW - pairs of the PSP, independent from the accounts: either searched by ID pair (all the PSP's pairs, whatever the account),
+#    or, when the search is empty, the pairs of the account clicked above. Click a row to draw the graph.
+with col_pair:
+    pair_text = st.text_input("Search ID pair", placeholder="ID pair (or part of it), then Enter").strip()
+    pair_search = " OR ".join(f"CAST({c} AS VARCHAR) ILIKE ?" for c in tables.PAIR_SEARCH)
+    if pair_text:
+        st.markdown(f"**Pairs of {psp} matching \"{pair_text}\"** - click a row to draw the graph")
+        pair, n_pairs = pick_table("id_pair", tables.PAIR_COLUMNS, "pair_list", f"psp = ? AND ({pair_search})",
+                                   (psp, *[f"%{pair_text}%"] * len(tables.PAIR_SEARCH)), key=f"pairs|{psp}|search|{pair_text}")
+        if not n_pairs:
+            st.caption(f"No pair of {psp} matches \"{pair_text}\".")
+    elif account is not None:
+        st.markdown("**Pairs of the account chosen above** - click a row to draw the graph")
+        pair, n_pairs = pick_table("id_pair", tables.PAIR_COLUMNS, "pair_list",
+                                   "psp = ? AND id_pair IN (SELECT id_pair FROM pair_accounts WHERE psp = ? AND account = ?)",
+                                   (psp, psp, account), key=f"pairs|{psp}|account|{account}")   # no row chosen for a new account
+        if not n_pairs:
+            st.caption("This account does not appear in any pair of this PSP.")
+    else:
+        pair = None
+        st.caption("Type an ID pair above (or search and click an account above) to open the table of pairs.")
 if pair is None:
-    st.info("Choose a pair by clicking a row in the table to draw the graph.")
+    st.info("Search an ID pair or choose an account, then click a pair to draw the graph.")
     st.stop()
 
 # sample only filters the last month (earlier months were not sampled); `has_sample` = the connection has sample transactions (drawn green)

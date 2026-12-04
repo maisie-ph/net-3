@@ -24,17 +24,20 @@ ACCOUNT_SEARCH = ["account", "party", "name"]   # columns searched by the "Searc
 #                    dst_name, dst_account, dst_party, n_tx, amount, first_date, last_date
 PAIR_COLUMNS = {
     "ID pair": "id_pair",
-    "Originator": "src_name",
-    "Originator account": "src_account",
-    "Originator party key": "src_party",
+    "Sender": "src_name",
     "Beneficiary": "dst_name",
+    "Sender account": "src_account",
     "Beneficiary account": "dst_account",
-    "Beneficiary party key": "dst_party",
-    "Transactions": "n_tx",            # transactions of this PSP in this pair (3 months)
-    "Amount": "ROUND(amount, 2)",
-    "First": "first_date",
-    "Last": "last_date",
+    # more columns that are ready to use (remove the # to show them):
+    # "Pair": "src_name || ' → ' || dst_name",     # name of the pair: sender → beneficiary
+    # "Sender party key": "src_party",
+    # "Beneficiary party key": "dst_party",
+    # "Transactions": "n_tx",            # transactions of this PSP in this pair (3 months)
+    # "Amount": "ROUND(amount, 2)",
+    # "First": "first_date",
+    # "Last": "last_date",
 }
+PAIR_SEARCH = ["id_pair"]   # columns searched by the "Search ID pair" box (add e.g. "src_name", "dst_name" to search by name too)
 
 ROW_HEIGHT, MAX_HEIGHT = 35, 300       # table height in pixels: grows with the rows, up to MAX_HEIGHT (then it scrolls)
 
